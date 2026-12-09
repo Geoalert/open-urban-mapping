@@ -1,0 +1,237 @@
+# roofbench
+
+Score any building-rooftop segmentation model on the
+[Geoalert Satellite Buildings benchmark](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings):
+17 very-high-resolution satellite scenes from 13 cities on 4 continents, with ~15,900
+hand-drawn roof polygons.
+
+You plug in your model as a Python function. roofbench runs it on every scene and reports
+pixel, edge, object, outline and polygon-regularity scores, computed exactly as we compute
+them when we evaluate our own models.
+
+* **Self-contained.** The suite needs only the dataset (`rgb.tif` + `rt.geojson` per scene).
+  It builds the scoring grid, the rooftop masks and the roof instances itself.
+* **No deep-learning dependencies.** numpy, scipy, pandas, rasterio, shapely, geopandas
+  and scikit-image. Bring your own framework.
+
+## Install
+
+```bash
+pip install .                 # or: pip install -e .[test]
+```
+
+Python ≥ 3.9.
+
+## Get the data
+
+```bash
+roofbench download --to data/Geoalert_satellite_buildings     # ~1.3 GB
+```
+
+`download` needs nothing beyond the standard library and skips files already there
+(`--force` fetches them again). A copy you already have (for example from
+`huggingface_hub.snapshot_download`) works too.
+
+## Plug in a model
+
+A model is any callable that takes one **whole scene** and returns rooftop instances on the
+same grid:
+
+```python
+def model(image, scene):
+    """image: (3, H, W) uint8 RGB. scene: roofbench.Scene (this argument is optional)."""
+    ...
+    return instances        # (H, W) int: 0 = background, 1..n = one id per roof
+```
+
+* `instances` must be an `(H, W)` integer array with a distinct positive id per roof. A
+  boolean (or 0/1) mask is accepted too; its 4-connected components are then the roofs.
+* **Give every rooftop pixel to a roof.** Where two roofs touch, let their ids meet; do not
+  carve a background gap between them. The pixel scores read `instances > 0`.
+* Pixels where all three bands are 0 are **nodata**. They are scored on neither side, so
+  whatever you predict there does not count.
+* The `scene` argument carries what georeferenced output needs: `scene.transform`,
+  `scene.crs` and `scene.gsd_m` (metres per pixel).
+
+To also score the **polygons** your pipeline delivers (the vector and regularization
+metrics), return them alongside the instances:
+
+```python
+    return instances, polygons      # geopandas.GeoDataFrame, one row per roof
+```
+
+A `GeoDataFrame` with a CRS is reprojected as needed. Without a CRS its coordinates are
+read as pixel `(col, row)` on the scene's grid. Return polygons for every scene or for none.
+
+### Tiled models
+
+Most networks take fixed-size tiles. `roofbench.tiling.predict_tiled` runs one over a whole
+scene the way our reference results were produced: 1024 px windows with a 32 px margin,
+zero padding outside the image.
+
+```python
+import numpy as np
+from scipy import ndimage as ndi
+from roofbench.tiling import predict_tiled
+
+def model(image, scene):
+    probs = predict_tiled(image, my_network_on_a_batch)   # (B,3,1024,1024) -> (B,1,1024,1024)
+    roofs = probs[0] > 0.5
+    return ndi.label(roofs)[0]          # or your own instance split
+```
+
+### Examples: open models
+
+`examples/` wraps three open models, scored exactly as we score them internally:
+
+| adapter | model | weights | needs |
+|---|---|---|---|
+| `examples.hot_dinov3:HotDinov3` | HOT DINOv3 ViT-S + UperNet | [`hotosm/dinov3s-buildings`](https://huggingface.co/hotosm/dinov3s-buildings), 220 MB, CC-BY-4.0 | `onnx`, `onnxruntime` |
+| `examples.hot_dinov3:HotDinov3L` | HOT DINOv3 ViT-L + UperNet | [`kshitijrajsharma/dinov3-hot-buildings`](https://huggingface.co/kshitijrajsharma/dinov3-hot-buildings), 1.4 GB | `onnx`, `onnxruntime` |
+| `examples.sam3_roof:Sam3Roof` | SAM 3, text prompt "roof" | [`facebook/sam3`](https://huggingface.co/facebook/sam3), 3.4 GB, gated | `torch`, [`sam3`](https://github.com/facebookresearch/sam3), `huggingface_hub` |
+
+```bash
+pip install onnx onnxruntime            # onnxruntime-gpu for CUDA
+roofbench score --model examples.hot_dinov3:HotDinov3 --data-root data/Geoalert_satellite_buildings
+```
+
+Weights are downloaded on first use (into `~/.cache/roofbench`, or the Hugging Face cache for
+SAM 3). Each adapter runs its model card's own recipe inside the standard tiling. It then
+separates touching roofs with the model's boundary output and traces polygons.
+
+`examples.sam3_roof:Sam3Clicks` is a different kind of example: it **reads the ground truth**.
+It clicks SAM 3 once inside every ground-truth roof and keeps the mask it returns, so
+detection is perfect by construction. Its scores say how well SAM 3 outlines a roof it has
+been shown, an upper bound for click-to-segment mapping. Never put them in a table of
+automatic models.
+
+To wrap a model of your own, subclass `examples.common.TiledRoofModel`. Implement `tile()`
+to return a roof score and a boundary score per pixel of a 1024 px tile, and set the two
+thresholds. Tiling, the instance split and the polygons come with it.
+
+### Run it
+
+```python
+from roofbench import evaluate
+
+per_scene, summary = evaluate(model, 'data/Geoalert_satellite_buildings',
+                              out_dir='results', name='my-model')
+print(summary[['group', 'pixel_IoU', 'object_F1', 'PRS']])
+```
+
+or from the command line, with the model given as `package.module:attribute` (a class is
+instantiated with no arguments):
+
+```bash
+roofbench score --model my_package.models:RoofModel --data-root data/Geoalert_satellite_buildings
+roofbench score --model examples.oracle:oracle --data-root data/Geoalert_satellite_buildings
+roofbench score --model examples.hot_dinov3:HotDinov3 --data-root data/Geoalert_satellite_buildings
+```
+
+The second command scores the ground truth against itself: every score should be 1.0, except
+`object_F1` a hair below (small roofs, see below). It is a quick check of an installation.
+
+Each run writes three files:
+
+* `{name}_scenes.csv`: counters and scores per scene;
+* `{name}_summary.csv`: scores pooled over all scenes (`ALL`), plus one row per group with
+  `--group-by continent` (or `country`, `city`, `setting`);
+* `{name}_run.json`: the package version, the scenes and the protocol. Two results compare
+  only when these agree.
+
+`--scenes` restricts a run to some scenes. A restricted run is not a benchmark result.
+
+## How a scene is scored
+
+**Grid.** A scene is scored at its native resolution when its ground sample distance lies
+within 0.30 ± 0.12 m (measured geodesically at the image centre). Otherwise the image is
+resampled to 0.30 m with a Lanczos filter. Your model receives the image on this grid.
+
+**Ground truth.** `rt.geojson` is taken to its UTM zone, made valid, split into single
+polygons (empty geometries dropped) and simplified at 5 cm. The polygons are rasterized
+(pixel centres) into the rooftop mask. To separate roofs that share a wall, every polygon's
+outline is buffered 0.3 m each side and a watershed regrows the roofs from what lies off
+the outlines, leaving a one-pixel line between neighbours. Nodata is cut from the ground
+truth before anything is scored.
+
+**Pooling.** Every metric is accumulated as counters and pooled over scenes: `ALL` is the
+score of all 17 scenes taken as one, not an average of per-scene scores. A large dense scene
+therefore weighs more than a small sparse one, in proportion to what it contains.
+
+## Metrics
+
+All tolerances are in ground metres, so they mean the same at 0.25 and at 0.4 m/px.
+
+| column | what it measures |
+|---|---|
+| `pixel_IoU`, `pixel_precision`, `pixel_recall` | rooftop pixels |
+| `boundary_IoU` (+ precision / recall) | the same, restricted to a 1 m band straddling the ground-truth roof edge. The easy interior drops out, so the score is decided by where the edge was put. |
+| `object_F1` (+ precision / recall) | roofs matched one-to-one at IoU > 0.5. Predicted roofs under 100 px are dropped first. |
+| `outline_acc_1m` | of the matched roofs, the share whose outline stays within 1 m of the ground truth all the way round (two-way Hausdorff). A cut-off wing or a spur fails it even at high IoU. |
+| `outline_ext_acc_1m` | the same, with instance separation taken out: edges of the merged masks, scored per ground-truth roof that the prediction covers by more than 50%. The gap to `outline_acc_1m` is what separation costs. |
+| `vector_F1` (+ precision / recall), `vector_IoU` | *with polygons*: polygons matched at IoU > 0.5, and the area IoU of everything drawn against everything marked |
+| `PRS` | *with polygons*: the **Polygon Regularity Score**, below |
+
+### Polygon Regularity Score (PRS)
+
+How well the corners of the delivered polygons reproduce the corners of the hand-drawn
+outlines. A mask can reach 0.95 IoU and still turn into a 60-vertex staircase, and a tidy
+rectangle can have its corners half a metre off. IoU sees neither; PRS sees both.
+
+1. Polygons are paired with ground-truth polygons at IoU > 0.5. Only paired buildings are
+   scored; `prs_coverage` says how many that is.
+2. A **corner** is a vertex where the outline turns by at least 10°, on both sides. Extra
+   clicks along a straight wall are not corners; every step of a pixel staircase is.
+3. Corners are matched one-to-one within 1 m, inside each building pair.
+4. A matched corner at distance *d* earns `1 − d / 1 m`; an unmatched corner on either side
+   earns nothing.
+
+```
+PRS = 2 · Σ credit / (ground-truth corners + predicted corners)
+```
+
+PRS is a **soft corner F1**. With full credit for every match it would be the corner F1 at
+1 m. With the linear credit it equals that F1 averaged over every tolerance from 0 to 1 m
+(for the same matching), the way COCO AP averages over IoU thresholds. Missing corners
+(over-simplification) and extra ones (staircase, wobble) cost the same.
+
+| readout | meaning |
+|---|---|
+| `prs_precision` / `prs_recall` | drawn corners that are real / real corners that are drawn, at 1 m |
+| `prs_dist_m` | mean distance of matched corners |
+| `prs_angle_err_deg` | mean error of the turn angle at matched corners: a corner in the right place drawn at 80° instead of 90° shows here |
+| `prs_vtx_ratio` | predicted ÷ ground-truth corners: 1 is the right complexity, > 1 noisy, < 1 over-simplified |
+| `prs_coverage` | paired ÷ ground-truth buildings |
+
+**Report PRS together with `prs_coverage` or `vector_F1`.** PRS is defined on the buildings
+a model found, so on its own it would flatter a model that finds only the easy ones.
+
+## Reading the numbers
+
+* Precision, recall, IoU and F1 are 0 when undefined (nothing predicted, nothing to find).
+  Outline shares and PRS readouts are empty (NaN) when there is nothing to measure.
+* Object matching runs on the instances as given, so two models that split touching roofs
+  differently are scored differently on `object_F1` and `outline_acc_1m`.
+  `outline_ext_acc_1m` is the edge score that does not depend on it.
+* Known label issues are listed on the dataset card (off-nadir lean in Abu-Dhabi and tall
+  districts; empty geometries in Tangshan and Thane, which are dropped).
+
+## Citation
+
+```bibtex
+@misc{geoalert_satellite_buildings,
+  title        = {Geoalert Satellite Buildings Benchmark},
+  author       = {{Geoalert}},
+  year         = {2026},
+  howpublished = {\url{https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings}}
+}
+```
+
+## Development
+
+```bash
+pip install -e .[test]
+pytest
+```
+
+The tests build small synthetic scenes in a temporary directory; they need no download.
