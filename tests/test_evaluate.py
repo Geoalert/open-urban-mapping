@@ -1,9 +1,11 @@
 """End to end: model callables of every accepted shape, over synthetic scenes."""
+import io
 import os
 import shutil
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 
 from examples.oracle import oracle
@@ -130,3 +132,74 @@ def test_saved_polygons_are_the_scored_ones(scenes, tmp_path):
     _, again = evaluate(from_files, scenes, progress=False)
     assert again.iloc[-1]['vector_F1'] == pytest.approx(summary.iloc[-1]['vector_F1'])
     assert again.iloc[-1]['vector_IoU'] == pytest.approx(1.0, abs=1e-3)
+
+
+def test_aerial_scenes_score_through_the_cli(scenes_dir, tmp_path, monkeypatch):
+    import json
+    for name, src in (('0', 'a'), ('21', 'c')):
+        shutil.copytree(os.path.join(scenes_dir, src), tmp_path / 'aerial' / name)
+    (tmp_path / 'aerial' / 'metadata.csv').write_text(
+        'region,location,country,continent\n0,"Phoenix, Arizona",United States,North America\n'
+        '21,"Sidcup, Greater London",United Kingdom,Europe\n', encoding='utf-8')
+    monkeypatch.chdir(REPO)
+    out = tmp_path / 'res'
+    assert cli_main(['score', '--model', 'examples.oracle:oracle', '--dataset', 'aerial',
+                     '--data-root', str(tmp_path / 'aerial'), '--scenes', '0', '21',
+                     '--group-by', 'continent', '--out', str(out)]) == 0
+    run = json.loads((out / 'oracle_run.json').read_text())
+    assert run['dataset'] == 'Geoalert/Geoalert_aerial_buildings'
+    per_scene = pd.read_csv(out / 'oracle_scenes.csv', dtype={'scene': str})
+    assert list(per_scene.location) == ['Phoenix, Arizona', 'Sidcup, Greater London']
+    # the satellite default on an aerial copy says which dataset it is
+    with pytest.raises(FileNotFoundError, match="dataset='aerial'"):
+        load_scenes(str(tmp_path / 'aerial'))
+    with pytest.raises(ValueError, match='aerial benchmark'):
+        load_scenes(str(tmp_path / 'aerial'), ['Cairo_0'], dataset='aerial')
+
+
+class _Response(io.BytesIO):
+    """What urlopen returns: a body whose headers may promise more than it holds."""
+    def __init__(self, body, length=None):
+        super().__init__(body)
+        self.headers = {'Content-Length': str(len(body) if length is None else length)}
+
+
+def test_download_sends_the_token_and_explains_a_refusal(tmp_path, monkeypatch):
+    import urllib.error
+    from roofbench import dataset as dsm
+    seen = []
+
+    def fake_urlopen(req):
+        seen.append((req.full_url, req.get_header('Authorization')))
+        raise urllib.error.HTTPError(req.full_url, 401, 'Unauthorized', {}, None)
+
+    monkeypatch.setattr(dsm.urllib.request, 'urlopen', fake_urlopen)
+    monkeypatch.setenv('HF_TOKEN', 'hf_test')
+    with pytest.raises(PermissionError, match='Geoalert_aerial_buildings.*HF_TOKEN'):
+        dsm.download(str(tmp_path), ['16'], dataset='aerial', progress=False)
+    assert len(seen) == 1                       # a refusal is not retried
+    url, auth = seen[0]
+    assert url.endswith('/datasets/Geoalert/Geoalert_aerial_buildings/resolve/main/metadata.csv')
+    assert auth == 'Bearer hf_test'
+    assert not any(p.suffix == '.part' for p in tmp_path.rglob('*'))
+
+
+def test_a_truncated_download_is_retried_never_kept(tmp_path, monkeypatch):
+    from roofbench import dataset as dsm
+    calls = []
+
+    def flaky(req):                             # the connection drops on the first try
+        calls.append(req.full_url)
+        return _Response(b'abc', length=10) if len(calls) == 1 else _Response(b'0123456789')
+
+    monkeypatch.setattr(dsm.urllib.request, 'urlopen', flaky)
+    monkeypatch.delenv('HF_TOKEN', raising=False)
+    monkeypatch.setattr(dsm, 'hf_token', lambda: None)
+    dsm.download(str(tmp_path), ['Miri'], progress=False)
+    assert (tmp_path / 'metadata.csv').read_bytes() == b'0123456789'
+    assert (tmp_path / 'Miri' / 'rgb.tif').stat().st_size == 10
+
+    monkeypatch.setattr(dsm.urllib.request, 'urlopen', lambda req: _Response(b'abc', length=10))
+    with pytest.raises(IOError, match='got 3 of 10 bytes'):
+        dsm.download(str(tmp_path / 'again'), ['Miri'], progress=False)
+    assert not any(p.is_file() for p in (tmp_path / 'again').rglob('*'))

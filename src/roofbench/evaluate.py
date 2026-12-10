@@ -10,12 +10,12 @@ from typing import Callable, Optional, Sequence, Tuple
 import pandas as pd
 
 from roofbench import __version__
-from roofbench.dataset import HF_REPO, load_scenes
+from roofbench.dataset import DEFAULT_DATASET, get_dataset, load_scenes
 from roofbench.groundtruth import CONTOUR_BUFFER_M, GSD_TOLERANCE_M, TARGET_GSD_M
 from roofbench.scoring import as_prediction, georeferenced, score_scene, scores, summarize
 
 Model = Callable  # (image (3, H, W) uint8[, scene]) -> instances | (instances, polygons)
-META_COLUMNS = ('city', 'country', 'continent', 'setting')
+META_COLUMNS = ('city', 'location', 'country', 'continent', 'setting')
 
 
 def _takes_scene(model) -> bool:
@@ -34,8 +34,10 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
              out_dir: Optional[str] = None, name: str = 'model',
              group_by: Optional[str] = None,
              polygons_dir: Optional[str] = None,
+             dataset=DEFAULT_DATASET,
              progress: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
-    """Score *model* on the benchmark at *data_root* (a copy of the Hugging Face dataset).
+    """Score *model* on the benchmark at *data_root* (a copy of the Hugging Face dataset
+    *dataset*: ``'satellite'``, the default, or ``'aerial'``).
 
     *model* is called once per scene with the whole image, ``(3, H, W)`` uint8 RGB on the
     scoring grid, and — if it takes a second positional argument — the
@@ -52,7 +54,8 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
     *data_root* may also be a list of :class:`~roofbench.dataset.Scene` — to score scenes of
     your own with the same protocol. Results on those are not benchmark results.
     """
-    selected = (load_scenes(data_root, scenes) if isinstance(data_root, (str, os.PathLike))
+    ds = get_dataset(dataset)
+    selected = (load_scenes(data_root, scenes, ds) if isinstance(data_root, (str, os.PathLike))
                 else list(data_root))
     call = (lambda img, s: model(img, s)) if _takes_scene(model) else (lambda img, s: model(img))
 
@@ -83,7 +86,9 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
     per_scene = pd.DataFrame(rows)
     summary = summarize(per_scene, by=group_by)
     if out_dir:
-        write_results(out_dir, name, per_scene, summary, with_polygons)
+        own = not isinstance(data_root, (str, os.PathLike))
+        write_results(out_dir, name, per_scene, summary, with_polygons,
+                      dataset=None if own else ds.repo)
     return per_scene, summary
 
 
@@ -96,13 +101,14 @@ def write_polygons(path, gdf):
     os.replace(tmp, path)
 
 
-def run_record(name, scenes, with_polygons) -> dict:
-    """What a result was computed on and with — enough to say whether two results compare."""
+def run_record(name, scenes, with_polygons, dataset=get_dataset(DEFAULT_DATASET).repo) -> dict:
+    """What a result was computed on and with — enough to say whether two results compare.
+    *dataset* is the Hugging Face repository scored, or None for scenes of one's own."""
     return {
         'model': name,
         'created': datetime.now(timezone.utc).isoformat(timespec='seconds'),
         'roofbench': __version__,
-        'dataset': HF_REPO,
+        'dataset': dataset,
         'scenes': list(scenes),
         'protocol': {'target_gsd_m': TARGET_GSD_M, 'gsd_tolerance_m': GSD_TOLERANCE_M,
                      'contour_buffer_m': CONTOUR_BUFFER_M},
@@ -111,9 +117,10 @@ def run_record(name, scenes, with_polygons) -> dict:
     }
 
 
-def write_results(out_dir, name, per_scene, summary, with_polygons):
+def write_results(out_dir, name, per_scene, summary, with_polygons,
+                  dataset=get_dataset(DEFAULT_DATASET).repo):
     os.makedirs(out_dir, exist_ok=True)
     per_scene.to_csv(os.path.join(out_dir, f'{name}_scenes.csv'), index=False)
     summary.to_csv(os.path.join(out_dir, f'{name}_summary.csv'), index=False)
     with open(os.path.join(out_dir, f'{name}_run.json'), 'w') as f:
-        json.dump(run_record(name, per_scene['scene'], with_polygons), f, indent=1)
+        json.dump(run_record(name, per_scene['scene'], with_polygons, dataset), f, indent=1)

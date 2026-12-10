@@ -9,9 +9,10 @@
 """
 __version__ = '1.0.0'
 
-from roofbench.dataset import HF_REPO, SCENES, Scene, download, load_scenes  # noqa: E402
+from roofbench.dataset import (DATASETS, HF_REPO, SCENES, Scene, download,  # noqa: E402
+                              load_scenes)
 from roofbench.evaluate import evaluate  # noqa: E402
 from roofbench.scoring import Prediction, score_scene, scores, summarize  # noqa: E402
 
-__all__ = ['HF_REPO', 'Prediction', 'SCENES', 'Scene', 'download', 'evaluate',
+__all__ = ['DATASETS', 'HF_REPO', 'Prediction', 'SCENES', 'Scene', 'download', 'evaluate',
            'load_scenes', 'score_scene', 'scores', 'summarize', '__version__']

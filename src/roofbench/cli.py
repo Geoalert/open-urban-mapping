@@ -24,6 +24,12 @@ HEADLINE = ['group', 'scenes', 'pixel_IoU', 'boundary_IoU', 'object_F1', 'outlin
             'outline_ext_acc_1m', 'vector_F1', 'vector_IoU', 'PRS', 'prs_coverage']
 
 
+def _dataset_option(parser):
+    from roofbench.dataset import DATASETS, DEFAULT_DATASET
+    parser.add_argument('--dataset', choices=sorted(DATASETS), default=DEFAULT_DATASET,
+                        help=f'which benchmark (default: {DEFAULT_DATASET})')
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog='roofbench', description=__doc__)
     sub = p.add_subparsers(dest='command', required=True)
@@ -32,6 +38,7 @@ def main(argv=None):
     d.add_argument('--to', required=True, help='directory to put the dataset in')
     d.add_argument('--scenes', nargs='+', default=None, help='only these scenes')
     d.add_argument('--force', action='store_true', help='download files already present again')
+    _dataset_option(d)
 
     s = sub.add_parser('score', help='score a model on the benchmark')
     s.add_argument('--model', required=True, help='package.module:attribute of the model')
@@ -43,19 +50,21 @@ def main(argv=None):
     s.add_argument('--name', default=None, help='file prefix (default: the attribute name)')
     s.add_argument('--save-polygons', default=None, metavar='DIR',
                    help="write the model's polygons there, one <scene>.geojson per scene")
+    _dataset_option(s)
 
     args = p.parse_args(argv)
     from roofbench import download, evaluate
 
     if args.command == 'download':
-        download(args.to, args.scenes, force=args.force)
+        download(args.to, args.scenes, force=args.force, dataset=args.dataset)
         print(f'done: {args.to}')
         return 0
 
     model = load_model(args.model)
     name = args.name or args.model.rpartition(':')[2].split('.')[-1]
     _, summary = evaluate(model, args.data_root, scenes=args.scenes, out_dir=args.out,
-                          name=name, group_by=args.group_by, polygons_dir=args.save_polygons)
+                          name=name, group_by=args.group_by, polygons_dir=args.save_polygons,
+                          dataset=args.dataset)
     cols = [c for c in HEADLINE if c in summary.columns]
     with pd.option_context('display.width', 200, 'display.max_columns', None,
                            'display.float_format', '{:.3f}'.format):

@@ -1,9 +1,13 @@
 # roofbench
 
-Score any building-rooftop segmentation model on the
-[Geoalert Satellite Buildings benchmark](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings):
-17 very-high-resolution satellite scenes from 13 cities on 4 continents, with ~15,900
-hand-drawn roof polygons.
+Score any building-rooftop segmentation model on two Geoalert benchmarks:
+
+* [**Satellite Buildings**](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings)
+  (the default): 17 very-high-resolution satellite scenes from 13 cities on 4 continents,
+  with ~15,900 hand-drawn roof polygons;
+* [**Aerial Buildings**](https://huggingface.co/datasets/Geoalert/Geoalert_aerial_buildings)
+  (`--dataset aerial`): 12 aerial regions at 0.09–0.15 m in 8 countries on 5 continents,
+  with ~11,200 roof polygons.
 
 You plug in your model as a Python function. roofbench runs it on every scene and reports
 pixel, edge, object, outline and polygon-regularity scores, computed exactly as we compute
@@ -16,7 +20,7 @@ them when we evaluate our own models.
 
 ## Results
 
-All 17 scenes, scores pooled over the scenes (see [Metrics](#metrics)):
+Satellite benchmark, all 17 scenes, scores pooled over the scenes (see [Metrics](#metrics)):
 
 | model | pixel IoU | boundary IoU | object F1 | outline ≤ 1 m | vector F1 | PRS | corner angle error | vertices per corner |
 |---|---|---|---|---|---|---|---|---|
@@ -49,12 +53,16 @@ Python ≥ 3.9.
 ## Get the data
 
 ```bash
-roofbench download --to data/Geoalert_satellite_buildings     # ~1.3 GB
+roofbench download --to data/Geoalert_satellite_buildings                  # ~1.3 GB
+roofbench download --to data/Geoalert_aerial_buildings --dataset aerial    # ~1.7 GB
 ```
 
 `download` needs nothing beyond the standard library and skips files already there
 (`--force` fetches them again). A copy you already have (for example from
 `huggingface_hub.snapshot_download`) works too.
+
+A dataset that is private or gated on Hugging Face needs an account with access to it:
+`download` sends the token in `HF_TOKEN`, or the login `huggingface-cli login` stored.
 
 ## Plug in a model
 
@@ -150,17 +158,21 @@ instantiated with no arguments):
 roofbench score --model my_package.models:RoofModel --data-root data/Geoalert_satellite_buildings
 roofbench score --model examples.oracle:oracle --data-root data/Geoalert_satellite_buildings
 roofbench score --model examples.hot_dinov3:HotDinov3 --data-root data/Geoalert_satellite_buildings
+roofbench score --model my_package.models:RoofModel --dataset aerial --data-root data/Geoalert_aerial_buildings
 ```
 
-The second command scores the ground truth against itself: every score should be 1.0, except
-`object_F1` a hair below (small roofs, see below). It is a quick check of an installation.
+`--dataset aerial` (`dataset='aerial'` in Python) scores the aerial benchmark; the default is
+the satellite one. The second command scores the ground truth against itself: every score should be 1.0, except
+`object_F1` below it (predicted roofs under 100 px are dropped, see below: a hair on the
+satellite set, more on the aerial one, whose sheds are small). It is a quick check of an
+installation.
 
 Each run writes three files:
 
 * `{name}_scenes.csv`: counters and scores per scene;
 * `{name}_summary.csv`: scores pooled over all scenes (`ALL`), plus one row per group with
-  `--group-by continent` (or `country`, `city`, `setting`);
-* `{name}_run.json`: the package version, the scenes and the protocol. Two results compare
+  `--group-by continent` (or `country`, `setting`; `city` on satellite, `location` on aerial);
+* `{name}_run.json`: the package version, the dataset, the scenes and the protocol. Two results compare
   only when these agree.
 
 `--save-polygons DIR` (`polygons_dir=` in Python) also writes the model's polygons there,
@@ -173,6 +185,9 @@ one `{scene}.geojson` per scene in WGS 84, as in [`predictions/`](predictions).
 **Grid.** A scene is scored at its native resolution when its ground sample distance lies
 within 0.30 ± 0.12 m (measured geodesically at the image centre). Otherwise the image is
 resampled to 0.30 m with a Lanczos filter. Your model receives the image on this grid.
+The protocol is the same for both benchmarks, so the aerial regions (0.09–0.15 m) are
+resampled to 0.30 m: the aerial benchmark measures roofs in sharper, nadir imagery, not
+at a finer resolution.
 
 **Ground truth.** `rt.geojson` is taken to its UTM zone, made valid, split into single
 polygons (empty geometries dropped) and simplified at 5 cm. The polygons are rasterized
@@ -182,7 +197,7 @@ the outlines, leaving a one-pixel line between neighbours. Nodata is cut from th
 truth before anything is scored.
 
 **Pooling.** Every metric is accumulated as counters and pooled over scenes: `ALL` is the
-score of all 17 scenes taken as one, not an average of per-scene scores. A large dense scene
+score of all scenes taken as one, not an average of per-scene scores. A large dense scene
 therefore weighs more than a small sparse one, in proportion to what it contains.
 
 ## Metrics
@@ -256,8 +271,10 @@ a model found, so on its own it would flatter a model that finds only the easy o
 * Object matching runs on the instances as given, so two models that split touching roofs
   differently are scored differently on `object_F1` and `outline_acc_1m`.
   `outline_ext_acc_1m` is the edge score that does not depend on it.
-* Known label issues are listed on the dataset card (off-nadir lean in Abu-Dhabi and tall
+* Known label issues are listed on the dataset cards (off-nadir lean in Abu-Dhabi and tall
   districts; empty geometries in Tangshan and Thane, which are dropped).
+* Region numbers of the aerial benchmark are names, not counts: read them as strings
+  (`pd.read_csv(..., dtype={'scene': str})`).
 
 ## Citation
 
@@ -267,6 +284,13 @@ a model found, so on its own it would flatter a model that finds only the easy o
   author       = {{Geoalert}},
   year         = {2026},
   howpublished = {\url{https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings}}
+}
+
+@misc{geoalert_aerial_buildings,
+  title        = {Geoalert Aerial Buildings Benchmark},
+  author       = {{Geoalert}},
+  year         = {2026},
+  howpublished = {\url{https://huggingface.co/datasets/Geoalert/Geoalert_aerial_buildings}}
 }
 ```
 
