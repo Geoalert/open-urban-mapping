@@ -71,19 +71,27 @@ def instance_labels(instances, valid, min_size=raster.MIN_INSTANCE_PX):
     return semantic, labels
 
 
-def _metric_geometries(gdf, region, utm):
-    """Polygons of *gdf* as a shapely array in *utm*; pixel coordinates if it has no CRS."""
+def georeferenced(gdf, region):
+    """*gdf* (a GeoDataFrame, or a sequence of geometries) with empty geometries dropped and
+    a CRS: pixel coordinates are mapped through the scene's transform if it has none."""
     import geopandas as gpd
-    if gdf is None or len(gdf) == 0:
-        return np.zeros(0, dtype=object)
+    if gdf is None:
+        return None
     if not isinstance(gdf, gpd.GeoDataFrame):
         gdf = gpd.GeoDataFrame(geometry=list(gdf))
     if gdf.crs is None:
         t = region.transform
         gdf = gdf.set_geometry(gdf.geometry.affine_transform([t.a, t.b, t.d, t.e, t.c, t.f]),
                                crs=region.crs)
-    gdf = gdf[~gdf.geometry.is_empty & gdf.geometry.notna()]
-    return np.asarray(list(gdf.to_crs(utm).geometry), dtype=object)
+    return gdf[gdf.geometry.notna() & ~gdf.geometry.is_empty]
+
+
+def _metric_geometries(gdf, region, utm):
+    """Polygons of *gdf* as a shapely array in *utm*, invalid ones repaired."""
+    gdf = georeferenced(gdf, region)
+    if gdf is None or len(gdf) == 0:
+        return np.zeros(0, dtype=object)
+    return vector.valid_polygons(list(gdf.to_crs(utm).geometry))
 
 
 def score_scene(region, prediction: Prediction, image: Optional[np.ndarray] = None):

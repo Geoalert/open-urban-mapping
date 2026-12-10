@@ -12,7 +12,7 @@ import pandas as pd
 from roofbench import __version__
 from roofbench.dataset import HF_REPO, load_scenes
 from roofbench.groundtruth import CONTOUR_BUFFER_M, GSD_TOLERANCE_M, TARGET_GSD_M
-from roofbench.scoring import as_prediction, score_scene, scores, summarize
+from roofbench.scoring import as_prediction, georeferenced, score_scene, scores, summarize
 
 Model = Callable  # (image (3, H, W) uint8[, scene]) -> instances | (instances, polygons)
 META_COLUMNS = ('city', 'country', 'continent', 'setting')
@@ -33,6 +33,7 @@ def _takes_scene(model) -> bool:
 def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
              out_dir: Optional[str] = None, name: str = 'model',
              group_by: Optional[str] = None,
+             polygons_dir: Optional[str] = None,
              progress: bool = True) -> Tuple[pd.DataFrame, pd.DataFrame]:
     """Score *model* on the benchmark at *data_root* (a copy of the Hugging Face dataset).
 
@@ -45,7 +46,8 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
     Returns ``(per_scene, summary)``: counters and scores per scene, and pooled scores over
     all scenes (``ALL``), with a row per *group_by* value (``continent``, ``country``, ...)
     before it when given. With *out_dir*, writes ``{name}_scenes.csv``,
-    ``{name}_summary.csv`` and ``{name}_run.json`` there.
+    ``{name}_summary.csv`` and ``{name}_run.json`` there. With *polygons_dir*, writes the
+    polygons the model returned there, one ``{scene}.geojson`` per scene in WGS 84.
 
     *data_root* may also be a list of :class:`~roofbench.dataset.Scene` — to score scenes of
     your own with the same protocol. Results on those are not benchmark results.
@@ -66,6 +68,9 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
             raise ValueError(f'{scene.name}: polygons returned for some scenes and not for '
                              'others; the vector metrics need them everywhere or nowhere')
         counts = score_scene(scene, prediction, image=image)
+        if polygons_dir and has:
+            write_polygons(os.path.join(polygons_dir, f'{scene.name}.geojson'),
+                           georeferenced(prediction.polygons, scene))
         meta = {c: scene.info.get(c) for c in META_COLUMNS if c in scene.info}
         rows.append({'scene': scene.name, **meta, 'gsd_m': round(scene.gsd_m, 4),
                      **counts, **scores(counts)})
@@ -80,6 +85,15 @@ def evaluate(model: Model, data_root, scenes: Optional[Sequence[str]] = None,
     if out_dir:
         write_results(out_dir, name, per_scene, summary, with_polygons)
     return per_scene, summary
+
+
+def write_polygons(path, gdf):
+    """*gdf*'s geometries as GeoJSON in WGS 84, to 7 decimals (about 1 cm)."""
+    os.makedirs(os.path.dirname(path) or '.', exist_ok=True)
+    gdf = gdf[[gdf.geometry.name]].to_crs(4326).reset_index(drop=True)
+    tmp = path + '.part'
+    gdf.to_file(tmp, driver='GeoJSON', COORDINATE_PRECISION=7)
+    os.replace(tmp, path)
 
 
 def run_record(name, scenes, with_polygons) -> dict:

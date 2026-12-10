@@ -1,0 +1,32 @@
+{
+ "model": "sam3-clicks",
+ "created": "2026-12-09T22:59:08+00:00",
+ "roofbench": "1.0.0",
+ "dataset": "Geoalert/Geoalert_satellite_buildings",
+ "scenes": [
+  "Abu-Dhabi",
+  "Cairo_0",
+  "Casablanca_3",
+  "Huston_3",
+  "Kham_Riang",
+  "Miri",
+  "Mytishi_0",
+  "Mytishi_1",
+  "Mytishi_2",
+  "Noida",
+  "Rigaud_1",
+  "Rigaud_2",
+  "Riyadh_3",
+  "Tangshan",
+  "Thane",
+  "Zeneta_7",
+  "Zeneta_8"
+ ],
+ "protocol": {
+  "target_gsd_m": 0.3,
+  "gsd_tolerance_m": 0.12,
+  "contour_buffer_m": 0.3
+ },
+ "vector_metrics": true,
+ "python": "3.13.3"
+}

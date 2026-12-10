@@ -14,6 +14,30 @@ them when we evaluate our own models.
 * **No deep-learning dependencies.** numpy, scipy, pandas, rasterio, shapely, geopandas
   and scikit-image. Bring your own framework.
 
+## Results
+
+All 17 scenes, scores pooled over the scenes (see [Metrics](#metrics)):
+
+| model | pixel IoU | boundary IoU | object F1 | outline ≤ 1 m | vector F1 | PRS | corner angle error | vertices per corner |
+|---|---|---|---|---|---|---|---|---|
+| **mapflow-buildings** (Geoalert) | **0.802** | **0.440** | **0.688** | **0.265** | **0.686** | **0.263** | **9.0°** | **0.97** |
+| SAM 3, text prompt "roof" | 0.607 | 0.396 | 0.504 | 0.036 | 0.505 | 0.089 | 39.4° | 2.31 |
+| HOT DINOv3 ViT-L + UperNet | 0.612 | 0.411 | 0.410 | 0.047 | 0.413 | 0.072 | 39.7° | 2.91 |
+| HOT DINOv3 ViT-S + UperNet | 0.537 | 0.376 | 0.336 | 0.042 | 0.338 | 0.074 | 37.9° | 3.04 |
+| *SAM 3, one click per ground-truth roof* ¹ | *0.638* | *0.461* | *0.649* | *0.035* | *0.653* | *0.071* | *42.4°* | *3.09* |
+
+¹ **Not an automatic model:** it is given a point inside every ground-truth roof, so it
+cannot miss one. It shows how well SAM 3 outlines a roof once it has been shown where it is,
+an upper bound for click-to-segment mapping. Even so, it finds fewer roofs than
+mapflow-buildings finds on its own, and its corners are no better than with the text
+prompt.
+
+The open models are reproduced by the adapters in [`examples/`](#examples-open-models).
+mapflow-buildings is Geoalert's production rooftop model; its weights are not public. The
+polygons every model delivered are in [`predictions/`](predictions), one GeoJSON per scene
+(WGS 84), next to its per-scene and pooled scores: compare them with your own, or open them
+over the imagery.
+
 ## Install
 
 ```bash
@@ -139,6 +163,9 @@ Each run writes three files:
 * `{name}_run.json`: the package version, the scenes and the protocol. Two results compare
   only when these agree.
 
+`--save-polygons DIR` (`polygons_dir=` in Python) also writes the model's polygons there,
+one `{scene}.geojson` per scene in WGS 84, as in [`predictions/`](predictions).
+
 `--scenes` restricts a run to some scenes. A restricted run is not a benchmark result.
 
 ## How a scene is scored
@@ -194,6 +221,22 @@ PRS is a **soft corner F1**. With full credit for every match it would be the co
 1 m. With the linear credit it equals that F1 averaged over every tolerance from 0 to 1 m
 (for the same matching), the way COCO AP averages over IoU thresholds. Missing corners
 (over-simplification) and extra ones (staircase, wobble) cost the same.
+
+![PRS on two buildings: mapflow-buildings draws the real corners; SAM 3 and HOT ViT-L reach
+similar IoU with wobbly, many-vertex outlines](docs/prs_example.png)
+
+Two buildings from the benchmark, as three models delivered them (Huston_3 and Mytishi_1;
+the polygons are in [`predictions/`](predictions)):
+
+* **Top: IoU cannot tell these outlines apart, PRS can.** All three cover the roof at IoU
+  0.95–0.98. mapflow-buildings draws the 8 real corners and nothing else, each about 0.3 m
+  from the hand-drawn one: PRS 0.68. SAM 3 has a point within 1 m of every real corner too,
+  but 0.7 m off on average, and it adds 7 more, most where the east wall wobbles: 0.22. HOT ViT-L
+  rounds the south-west corner and steps along the south wall: 3 corners matched of 8, 0.17.
+* **Bottom: an L-shaped roof.** mapflow-buildings keeps the inner (reflex) corner and the
+  right angles: 6 of 6 corners, PRS 0.74. SAM 3 and HOT ViT-L trace the eaves with 19 and 21
+  vertices and cut the inner corner off; 2 and 3 of the 6 real corners are matched, PRS
+  0.08 and 0.09.
 
 | readout | meaning |
 |---|---|

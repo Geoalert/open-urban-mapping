@@ -116,3 +116,17 @@ def test_tiling_covers_every_pixel_once_from_a_window_centre():
     out = predict_tiled(img, fn, tile=32, margin=4, batch_size=3)
     np.testing.assert_array_equal(out, img[:1] * 2)
     assert all(s[2:] == (32, 32) for s in seen)
+
+
+def test_saved_polygons_are_the_scored_ones(scenes, tmp_path):
+    _, summary = evaluate(oracle, scenes, polygons_dir=str(tmp_path), progress=False)
+    for scene in scenes:
+        saved = gpd.read_file(tmp_path / f'{scene.name}.geojson')
+        assert saved.crs.to_epsg() == 4326
+        assert len(saved) == len(scene.gt_polygons())
+    # scored back from the files, they keep the oracle's vector scores (1 cm rounding)
+    def from_files(image, scene):
+        return scene.gt_instances(), gpd.read_file(tmp_path / f'{scene.name}.geojson')
+    _, again = evaluate(from_files, scenes, progress=False)
+    assert again.iloc[-1]['vector_F1'] == pytest.approx(summary.iloc[-1]['vector_F1'])
+    assert again.iloc[-1]['vector_IoU'] == pytest.approx(1.0, abs=1e-3)

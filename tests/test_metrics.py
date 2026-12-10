@@ -153,3 +153,16 @@ def test_match_points_prefers_more_pairs_over_shorter_ones():
     pred = np.array([[0.8, 0.0], [2.4, 0.0]])
     gi, pi, d = vector.match_points(pred, gt, 1.0)
     assert len(gi) == 2
+
+
+def test_invalid_polygon_is_repaired_not_fatal():
+    import shapely
+    from roofbench import vector
+    bowtie = shapely.Polygon([(0, 0), (10, 10), (10, 0), (0, 10)])     # self-intersecting
+    square = shapely.box(0, 0, 10, 10)
+    pred = vector.valid_polygons([bowtie, shapely.box(20, 0, 30, 10)])
+    gt = vector.valid_polygons([square, shapely.box(40, 0, 50, 10)])
+    assert len(pred) == 2 and shapely.is_valid(pred).all() and abs(pred[0].area - 50) < 1e-9
+    vec = vector.vector_counts(pred, gt)
+    assert (vec['vec_tp'], vec['vec_fp'], vec['vec_fn']) == (0, 2, 2)    # IoU 0.5 is not > 0.5
+    assert abs(vec['vec_inter'] - 50) < 1e-6

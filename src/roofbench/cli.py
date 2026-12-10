@@ -41,6 +41,8 @@ def main(argv=None):
                    help='also pool per value of this metadata column (e.g. continent)')
     s.add_argument('--out', default='results', help='directory for the CSVs (default: results)')
     s.add_argument('--name', default=None, help='file prefix (default: the attribute name)')
+    s.add_argument('--save-polygons', default=None, metavar='DIR',
+                   help="write the model's polygons there, one <scene>.geojson per scene")
 
     args = p.parse_args(argv)
     from roofbench import download, evaluate
@@ -53,7 +55,7 @@ def main(argv=None):
     model = load_model(args.model)
     name = args.name or args.model.rpartition(':')[2].split('.')[-1]
     _, summary = evaluate(model, args.data_root, scenes=args.scenes, out_dir=args.out,
-                          name=name, group_by=args.group_by)
+                          name=name, group_by=args.group_by, polygons_dir=args.save_polygons)
     cols = [c for c in HEADLINE if c in summary.columns]
     with pd.option_context('display.width', 200, 'display.max_columns', None,
                            'display.float_format', '{:.3f}'.format):

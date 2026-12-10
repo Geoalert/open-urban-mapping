@@ -36,6 +36,18 @@ MIN_TURN_DEG = 10.0
 _PAIR_SPACING_M = 1e5
 
 
+def valid_polygons(geoms):
+    """*geoms* as an object array with every invalid geometry repaired to its polygonal
+    part, one output per input so counts and indices hold. A self-intersecting outline
+    (simplification can make one) otherwise makes GEOS raise in a union or intersection."""
+    geoms = np.asarray(geoms, dtype=object)
+    for k in np.flatnonzero(~shapely.is_valid(geoms)):
+        parts = [p for p in shapely.get_parts(shapely.make_valid(geoms[k]))
+                 if p.geom_type in ('Polygon', 'MultiPolygon')]
+        geoms[k] = shapely.union_all(parts) if parts else shapely.Polygon()
+    return geoms
+
+
 def match_polygons(pred, gt, iou_thr=POLYGON_MATCH_IOU):
     """One-to-one ``(pred_idx, gt_idx)`` of two shapely geometry arrays at IoU > *iou_thr*."""
     empty = np.zeros(0, dtype=int), np.zeros(0, dtype=int)
