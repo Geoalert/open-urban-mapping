@@ -20,7 +20,9 @@ them when we evaluate our own models.
 
 ## Results
 
-Satellite benchmark, all 17 scenes, scores pooled over the scenes (see [Metrics](#metrics)):
+Scores are pooled over the scenes of a benchmark (see [Metrics](#metrics)).
+
+### Satellite benchmark, 17 scenes
 
 | model | pixel IoU | boundary IoU | object F1 | outline ≤ 1 m | vector F1 | PRS | corner angle error | vertices per corner |
 |---|---|---|---|---|---|---|---|---|
@@ -30,17 +32,45 @@ Satellite benchmark, all 17 scenes, scores pooled over the scenes (see [Metrics]
 | HOT DINOv3 ViT-S + UperNet | 0.537 | 0.376 | 0.336 | 0.042 | 0.338 | 0.074 | 37.9° | 3.04 |
 | *SAM 3, one click per ground-truth roof* ¹ | *0.638* | *0.461* | *0.649* | *0.035* | *0.653* | *0.071* | *42.4°* | *3.09* |
 
+### Aerial benchmark, 12 regions, scored at 0.15 m
+
+| model | pixel IoU | boundary IoU | object F1 | outline ≤ 1 m | vector F1 | PRS | corner angle error | vertices per corner |
+|---|---|---|---|---|---|---|---|---|
+| **mapflow-buildings-aerial** (Geoalert) | **0.854** | **0.641** | **0.756** | **0.653** | **0.766** | **0.497** | **15.4°** | **1.06** |
+| SAM 3, text prompt "roof" | 0.806 | 0.598 | 0.669 | 0.441 | 0.674 | 0.338 | 23.2° | 1.24 |
+| HOT DINOv3 ViT-L + UperNet | 0.812 | 0.604 | 0.644 | 0.465 | 0.647 | 0.322 | 21.1° | 1.52 |
+| HOT DINOv3 ViT-S + UperNet | 0.673 | 0.520 | 0.570 | 0.396 | 0.570 | 0.303 | 20.9° | 1.62 |
+| *SAM 3, one click per ground-truth roof* ¹ | *0.782* | *0.567* | *0.885* | *0.346* | *0.893* | *0.300* | *24.5°* | *1.39* |
+
+**These scores are on a 0.15 ± 0.05 m grid**, close to the native resolution of the imagery,
+not on the 0.30 m grid `roofbench score --dataset aerial` uses, so the two do not compare.
+To score a model the way this table was made:
+
+```python
+import os
+from roofbench import DATASETS, Scene, evaluate
+
+root = 'data/Geoalert_aerial_buildings'
+regions = [Scene(r, os.path.join(root, r), target_gsd=0.15, gsd_tolerance=0.05)
+           for r in DATASETS['aerial'].scenes]
+per_scene, summary = evaluate(model, regions)
+```
+
+The HOT models were trained on imagery of about 0.3 m, so 0.15 m is outside what they were
+made for.
+
 ¹ **Not an automatic model:** it is given a point inside every ground-truth roof, so it
 cannot miss one. It shows how well SAM 3 outlines a roof once it has been shown where it is,
-an upper bound for click-to-segment mapping. Even so, it finds fewer roofs than
-mapflow-buildings finds on its own, and its corners are no better than with the text
-prompt.
+an upper bound for click-to-segment mapping. Its object scores say little for that reason;
+its outlines and corners are no better than with the text prompt.
 
 The open models are reproduced by the adapters in [`examples/`](#examples-open-models).
-mapflow-buildings is Geoalert's production rooftop model; its weights are not public. The
-polygons every model delivered are in [`predictions/`](predictions), one GeoJSON per scene
-(WGS 84), next to its per-scene and pooled scores: compare them with your own, or open them
-over the imagery.
+mapflow-buildings is Geoalert's production rooftop model and mapflow-buildings-aerial its
+model for aerial imagery; their weights are not public.
+
+The polygons every model delivered are in [`predictions/`](predictions) (satellite) and
+[`predictions/aerial/`](predictions/aerial), one GeoJSON per scene (WGS 84), next to its
+per-scene and pooled scores: compare them with your own, or open them over the imagery.
 
 ## Install
 
@@ -187,7 +217,8 @@ within 0.30 ± 0.12 m (measured geodesically at the image centre). Otherwise the
 resampled to 0.30 m with a Lanczos filter. Your model receives the image on this grid.
 The protocol is the same for both benchmarks, so the aerial regions (0.09–0.15 m) are
 resampled to 0.30 m: the aerial benchmark measures roofs in sharper, nadir imagery, not
-at a finer resolution.
+at a finer resolution. The [results table](#aerial-benchmark-12-regions-scored-at-015-m) above
+is the exception: it was scored at 0.15 m.
 
 **Ground truth.** `rt.geojson` is taken to its UTM zone, made valid, split into single
 polygons (empty geometries dropped) and simplified at 5 cm. The polygons are rasterized

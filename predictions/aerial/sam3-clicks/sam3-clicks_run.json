@@ -1,0 +1,27 @@
+{
+ "model": "sam3-clicks",
+ "created": "2026-12-14T21:54:29+00:00",
+ "roofbench": "1.0.0",
+ "dataset": "Geoalert/Geoalert_aerial_buildings",
+ "scenes": [
+  "0",
+  "2",
+  "6",
+  "7",
+  "8",
+  "9",
+  "10",
+  "13",
+  "14",
+  "16",
+  "20",
+  "21"
+ ],
+ "protocol": {
+  "target_gsd_m": 0.15,
+  "gsd_tolerance_m": 0.05,
+  "contour_buffer_m": 0.3
+ },
+ "vector_metrics": true,
+ "python": "3.13.3"
+}
