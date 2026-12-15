@@ -7,3 +7,4 @@ dist/
 .venv/
 results/
 data/
+.DS_Store

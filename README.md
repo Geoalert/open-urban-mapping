@@ -1,6 +1,18 @@
-# roofbench
+# Open Urban Mapping benchmark
 
-Score any building-rooftop segmentation model on two Geoalert benchmarks:
+> **This repository is now a benchmark.** It used to hold the Open Urban Mapping datasets:
+> building footprints, vegetation and population layers. They are still on the
+> [`legacy` branch](../../tree/legacy), under the same Open Database License (ODbL).
+
+**Score building models on the outlines they draw, not only on the pixels they cover.**
+
+Pixel IoU tells you how much of a roof a model covered. It does not tell you whether the
+outline can go on a map. In the [example below](#polygon-regularity-score-prs), three models
+outline the same roof at IoU 0.95–0.98. One draws the 8 real corners and nothing else.
+Another adds 7 extra ones, and the third rounds a corner off and steps along a wall.
+
+This repository holds `roofbench`, the scoring suite we use for Geoalert's own building
+models, and its results on two benchmarks:
 
 * [**Satellite Buildings**](https://huggingface.co/datasets/Geoalert/Geoalert_satellite_buildings)
   (the default): 17 very-high-resolution satellite scenes from 13 cities on 4 continents,
@@ -9,9 +21,32 @@ Score any building-rooftop segmentation model on two Geoalert benchmarks:
   (`--dataset aerial`): 12 aerial regions at 0.09–0.15 m in 8 countries on 5 continents,
   with ~11,200 roof polygons.
 
+Besides pixel and object scores, it measures what IoU misses:
+
+* **boundary IoU**: IoU in a 1 m band along the true roof edge, so the easy interior drops out;
+* **outline within 1 m**: the share of matched roofs whose whole outline stays within 1 m
+  of the ground truth;
+* **Polygon Regularity Score (PRS)**: how well the corners of the delivered polygons match
+  the real ones, within 1 m. Staircases and missing corners both cost;
+* **corner angle error** and **vertices per corner**: whether a 90° corner is drawn at 90°,
+  and how noisy the outline is.
+
+## What IoU hides
+
+On the aerial benchmark, pixel IoU puts our aerial model (0.854), HOT DINOv3 ViT-L (0.812)
+and SAM 3 with the text prompt "roof" (0.806) within 5 points of each other. Outlines tell
+them apart: 65% of matched roofs stay within 1 m for our model, 47% and 44% for the other
+two. On satellite imagery the gap is wider: 27% against 5% and 4%, and PRS 0.26 against
+0.07 and 0.09. Full tables are [below](#results).
+
+We built these benchmarks and we also make the mapflow-buildings models, so read our rows
+with that in mind. Every model's polygons and the adapters that reproduce the open models
+are in this repository: you can check the numbers, or open the polygons over the imagery.
+
+## Score your own model
+
 You plug in your model as a Python function. roofbench runs it on every scene and reports
-pixel, edge, object, outline and polygon-regularity scores, computed exactly as we compute
-them when we evaluate our own models.
+the scores above, computed exactly as we compute them for our own models.
 
 * **Self-contained.** The suite needs only the dataset (`rgb.tif` + `rt.geojson` per scene).
   It builds the scoring grid, the rooftop masks and the roof instances itself.

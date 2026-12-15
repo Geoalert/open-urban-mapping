@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "roofbench"
 version = "1.0.0"
-description = "Score any rooftop segmentation model on the Geoalert satellite buildings benchmark"
+description = "Score building segmentation models on the Geoalert satellite and aerial benchmarks: pixel, outline and polygon-regularity metrics"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = [
