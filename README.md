@@ -368,3 +368,8 @@ pytest
 ```
 
 The tests build small synthetic scenes in a temporary directory; they need no download.
+
+## Licence
+
+The code in this repository is licensed under [Apache-2.0](LICENSE). The model weights the
+adapters download and the datasets on Hugging Face carry their own licences.
